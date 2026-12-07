@@ -36,7 +36,7 @@ export function ConceptView({
   );
 
   return (
-    <div className="mx-auto max-w-3xl p-6">
+    <div className="mx-auto max-w-3xl p-4 sm:p-6">
       {isReserved ? (
         <p className="mb-4 font-mono text-xs text-zinc-500">
           {concept.path} <span className="italic">(generated {concept.path.endsWith("index.md") ? "directory index" : "log"} — maintained automatically)</span>

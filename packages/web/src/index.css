@@ -4,6 +4,16 @@
 
 body {
   @apply bg-zinc-950 text-zinc-100 antialiased;
+  /* No grey flash / tap-highlight on touch; the theme is deliberate. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Notch / home-indicator padding for the mobile shell (0 on desktop). */
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .markdown h1 { @apply text-xl font-bold mt-6 mb-2 text-cyan-300; }
@@ -14,4 +24,14 @@ body {
 .markdown pre { @apply bg-zinc-900 border border-zinc-800 rounded-lg p-3 my-3 overflow-x-auto; }
 .markdown pre code { @apply bg-transparent p-0 text-zinc-200; }
 .markdown a { @apply text-cyan-400 hover:underline; }
-.markdown table { @apply my-3 text-sm; }
+/* Wide tables scroll instead of blowing out the pane (phones especially). */
+.markdown table { @apply my-3 block max-w-full overflow-x-auto text-sm; }
+
+/* Coarse pointers get finger-sized link targets (mobile only). */
+@media (pointer: coarse) {
+  .markdown a {
+    display: inline-block;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+}

@@ -6,25 +6,37 @@ export function Tree({
   selected,
   onSelect,
   depth = 0,
+  touch = false,
 }: {
   node: TreeNode;
   selected: string | null;
   onSelect: (path: string) => void;
   depth?: number;
+  /** Finger-sized rows (mobile drawer). */
+  touch?: boolean;
 }) {
   return (
     <div>
       {(node.children ?? []).map((child) =>
         child.kind === "directory" ? (
-          <DirNode key={child.path} node={child} selected={selected} onSelect={onSelect} depth={depth} />
+          <DirNode
+            key={child.path}
+            node={child}
+            selected={selected}
+            onSelect={onSelect}
+            depth={depth}
+            touch={touch}
+          />
         ) : (
           <button
             key={child.path}
             onClick={() => onSelect(child.path)}
             title={child.description}
-            className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-zinc-800 ${
-              selected === child.path ? "bg-zinc-800 text-cyan-300" : "text-zinc-300"
-            } ${child.kind === "reserved" ? "italic text-zinc-500" : ""}`}
+            className={`flex w-full items-center gap-2 rounded px-2 text-left text-sm hover:bg-zinc-800 ${
+              touch ? "py-2" : "py-1"
+            } ${selected === child.path ? "bg-zinc-800 text-cyan-300" : "text-zinc-300"} ${
+              child.kind === "reserved" ? "italic text-zinc-500" : ""
+            }`}
             style={{ paddingLeft: `${depth * 14 + 8}px` }}
           >
             <span className="truncate">{child.title ?? child.name}</span>
@@ -45,24 +57,30 @@ function DirNode({
   selected,
   onSelect,
   depth,
+  touch,
 }: {
   node: TreeNode;
   selected: string | null;
   onSelect: (path: string) => void;
   depth: number;
+  touch?: boolean;
 }) {
   const [open, setOpen] = useState(true);
   return (
     <div>
       <button
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1 px-2 py-1 text-left text-sm font-medium text-zinc-400 hover:text-zinc-200"
+        className={`flex w-full items-center gap-1 text-left text-sm font-medium text-zinc-400 hover:text-zinc-200 ${
+          touch ? "py-2" : "py-1"
+        }`}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
       >
         <span className="text-xs">{open ? "▾" : "▸"}</span>
         {node.name}/
       </button>
-      {open && <Tree node={node} selected={selected} onSelect={onSelect} depth={depth + 1} />}
+      {open && (
+        <Tree node={node} selected={selected} onSelect={onSelect} depth={depth + 1} touch={touch} />
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   type Simulation,
 } from "d3-force";
 import { api, type GraphData, type QueryTrace, type TraceSummary } from "../api";
+import { useIsMobile, useIsTouch } from "../useIsMobile";
 
 interface SimNode {
   path: string;
@@ -85,6 +86,22 @@ export function GraphView({
   const [progress, setProgress] = useState(100); // path scrubber, 0–100
   const [playing, setPlaying] = useState(false);
   const dragRef = useRef<{ mode: "node" | "pan"; node?: SimNode; lastX: number; lastY: number } | null>(null);
+  // Touch gesture state: every active pointer (pinch needs two), the pinch
+  // start snapshot, and the tap candidate for tap-vs-drag discrimination.
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{
+    dist: number;
+    view: { x: number; y: number; k: number };
+    cx: number;
+    cy: number;
+  } | null>(null);
+  const tapRef = useRef<{ path: string | null; x: number; y: number } | null>(null);
+  const movedRef = useRef(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const isMobile = useIsMobile();
+  const isTouch = useIsTouch();
+  const [sheet, setSheet] = useState<"legend" | "paths" | null>(null);
 
   // Auto-play: sweep the scrubber to 100, then stop.
   useEffect(() => {
@@ -199,6 +216,29 @@ export function GraphView({
 
   const onPointerDown = (e: React.PointerEvent, node?: SimNode) => {
     e.preventDefault();
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      // Second finger down: switch to pinch-zoom. Abort any node drag and
+      // the tap candidate — this gesture is no longer a tap.
+      const drag = dragRef.current;
+      if (drag?.node) {
+        drag.node.fx = null;
+        drag.node.fy = null;
+      }
+      simRef.current?.alphaTarget(0);
+      dragRef.current = null;
+      tapRef.current = null;
+      const [a, b] = [...pointersRef.current.values()];
+      pinchRef.current = {
+        dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        view: { ...viewRef.current },
+        cx: (a.x + b.x) / 2,
+        cy: (a.y + b.y) / 2,
+      };
+      return;
+    }
+    movedRef.current = false;
+    tapRef.current = { path: node?.path ?? null, x: e.clientX, y: e.clientY };
     // Engage the drag FIRST — capture is an enhancement and may throw
     // (e.g. for synthetic pointers); it must never kill the pan.
     dragRef.current = { mode: node ? "node" : "pan", node, lastX: e.clientX, lastY: e.clientY };
@@ -215,6 +255,26 @@ export function GraphView({
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    const p = pointersRef.current.get(e.pointerId);
+    if (p) {
+      p.x = e.clientX;
+      p.y = e.clientY;
+    }
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      const [a, b] = [...pointersRef.current.values()];
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      const rect = containerRef.current!.getBoundingClientRect();
+      const k = Math.min(4, Math.max(0.25, pinch.view.k * (dist / pinch.dist)));
+      // Keep the world point that sat under the pinch-start midpoint under
+      // the current midpoint — zoom and pan in one transform.
+      const wx = (pinch.cx - rect.left - pinch.view.x) / pinch.view.k;
+      const wy = (pinch.cy - rect.top - pinch.view.y) / pinch.view.k;
+      setView({ k, x: cx - rect.left - wx * k, y: cy - rect.top - wy * k });
+      return;
+    }
     const drag = dragRef.current;
     if (!drag) return;
     if (drag.mode === "node" && drag.node) {
@@ -231,17 +291,37 @@ export function GraphView({
       drag.lastY = e.clientY;
       setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
     }
+    const tap = tapRef.current;
+    if (tap && !movedRef.current && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) {
+      movedRef.current = true; // a drag, not a tap
+    }
   };
 
-  const onPointerUp = () => {
+  const endPointer = (e: React.PointerEvent, allowTap: boolean) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pinchRef.current && pointersRef.current.size < 2) {
+      pinchRef.current = null;
+      // One finger still down: continue as a pan from where it is.
+      const rest = [...pointersRef.current.values()][0];
+      dragRef.current = rest ? { mode: "pan", lastX: rest.x, lastY: rest.y } : null;
+      return;
+    }
     const drag = dragRef.current;
     if (drag?.node) {
       drag.node.fx = null;
       drag.node.fy = null;
       simRef.current?.alphaTarget(0);
     }
+    const tap = tapRef.current;
     dragRef.current = null;
+    tapRef.current = null;
+    // A tap (no meaningful movement) opens the node — mouse and finger alike;
+    // a drag that ends on a node must NOT open it.
+    if (allowTap && tap?.path && !movedRef.current) onNavigate(tap.path);
   };
+
+  const onPointerUp = (e: React.PointerEvent) => endPointer(e, true);
+  const onPointerCancel = (e: React.PointerEvent) => endPointer(e, false);
 
   const onWheel = (e: React.WheelEvent) => {
     const rect = containerRef.current!.getBoundingClientRect();
@@ -273,6 +353,63 @@ export function GraphView({
   const hopProgress = (progress / 100) * hopCount;
   void tick;
 
+  const pickTrace = (t: TraceSummary) => {
+    if (activeTrace?.id === t.id) closeTrace();
+    else void selectTrace(t.id);
+    if (isMobile) setSheet(null); // let the graph be seen
+  };
+
+  const legendBody = (
+    <>
+      {[...typeColors.entries()].map(([t, c]) => (
+        <div key={t} className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />
+          <span className="text-zinc-300">{t}</span>
+        </div>
+      ))}
+      {nodes.some((n) => n.links === 0) && (
+        <div className="flex items-center gap-2 border-t border-zinc-800 pt-1">
+          <span className="h-2.5 w-2.5 rounded-full border border-red-500" />
+          <span className="text-zinc-400">orphan (unlinked)</span>
+        </div>
+      )}
+    </>
+  );
+
+  const pathsBody = (
+    <div className="space-y-1">
+      {traces.length === 0 && (
+        <p className="p-2 text-zinc-500">
+          No recorded runs yet — ask the agent something and its traversal will appear here.
+        </p>
+      )}
+      {traces.map((t) => (
+        <button
+          key={t.id}
+          onClick={() => pickTrace(t)}
+          className={`block w-full rounded px-2 py-1.5 text-left hover:bg-zinc-800 ${
+            activeTrace?.id === t.id ? "bg-zinc-800 ring-1 ring-zinc-700" : ""
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ background: KIND_COLOR[t.kind] }}
+              title={t.kind}
+            />
+            <span className="truncate text-zinc-200">{t.input}</span>
+          </div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="truncate font-mono text-[10px] text-zinc-500">{t.notation}</span>
+            {usageLabel(t.usage) && (
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-zinc-600">{usageLabel(t.usage)}</span>
+            )}
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+
   const dimmedBy = (path: string): boolean => {
     if (activeTrace) return !pathSet.has(path) && !searchHitSet.has(path);
     if (neighbors) return !neighbors.has(path);
@@ -281,69 +418,75 @@ export function GraphView({
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-zinc-950">
-      {/* Legend */}
-      <div className="absolute left-3 top-3 z-10 space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/80 p-2 text-xs">
-        {[...typeColors.entries()].map(([t, c]) => (
-          <div key={t} className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />
-            <span className="text-zinc-300">{t}</span>
-          </div>
-        ))}
-        {nodes.some((n) => n.links === 0) && (
-          <div className="flex items-center gap-2 border-t border-zinc-800 pt-1">
-            <span className="h-2.5 w-2.5 rounded-full border border-red-500" />
-            <span className="text-zinc-400">orphan (unlinked)</span>
-          </div>
-        )}
-      </div>
-
-      {/* Query paths panel */}
-      <div className="absolute right-3 top-3 z-10 w-72 rounded-lg border border-zinc-800 bg-zinc-900/90 text-xs">
+      {/* Legend — floating card on desktop, chip + sheet on mobile */}
+      {isMobile ? (
         <button
-          onClick={() => setPathsOpen(!pathsOpen)}
-          className="flex w-full items-center px-3 py-2 font-semibold text-zinc-300 hover:text-zinc-100"
+          onClick={() => setSheet(sheet === "legend" ? null : "legend")}
+          className="absolute left-2 top-2 z-10 rounded-lg border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-300"
         >
-          Query paths
-          <span className="ml-auto text-zinc-500">{pathsOpen ? "▾" : "▸"}</span>
+          legend
         </button>
-        {pathsOpen && (
-          <div className="max-h-72 space-y-1 overflow-y-auto border-t border-zinc-800 p-2">
-            {traces.length === 0 && (
-              <p className="p-2 text-zinc-500">
-                No recorded runs yet — ask the agent something and its traversal will appear here.
-              </p>
-            )}
-            {traces.map((t) => (
+      ) : (
+        <div className="absolute left-3 top-3 z-10 space-y-1 rounded-lg border border-zinc-800 bg-zinc-900/80 p-2 text-xs">
+          {legendBody}
+        </div>
+      )}
+
+      {/* Query paths panel — sidebar on desktop, chip + sheet on mobile */}
+      {isMobile ? (
+        <button
+          onClick={() => setSheet(sheet === "paths" ? null : "paths")}
+          className="absolute right-2 top-2 z-10 rounded-lg border border-zinc-800 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-300"
+        >
+          paths{traces.length ? ` (${traces.length})` : ""}
+        </button>
+      ) : (
+        <div className="absolute right-3 top-3 z-10 w-72 rounded-lg border border-zinc-800 bg-zinc-900/90 text-xs">
+          <button
+            onClick={() => setPathsOpen(!pathsOpen)}
+            className="flex w-full items-center px-3 py-2 font-semibold text-zinc-300 hover:text-zinc-100"
+          >
+            Query paths
+            <span className="ml-auto text-zinc-500">{pathsOpen ? "▾" : "▸"}</span>
+          </button>
+          {pathsOpen && (
+            <div className="max-h-72 overflow-y-auto border-t border-zinc-800 p-2">{pathsBody}</div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile sheet hosting legend / query paths */}
+      {isMobile && sheet && (
+        <div className="absolute inset-0 z-20" onClick={() => setSheet(null)}>
+          <div className="absolute inset-0 bg-black/50" />
+          <div
+            className="absolute inset-x-2 max-h-[70%] overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-xs shadow-2xl"
+            style={{ bottom: "calc(0.5rem + env(safe-area-inset-bottom))" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-semibold text-zinc-300">
+                {sheet === "legend" ? "Legend" : "Query paths"}
+              </span>
               <button
-                key={t.id}
-                onClick={() => (activeTrace?.id === t.id ? closeTrace() : selectTrace(t.id))}
-                className={`block w-full rounded px-2 py-1.5 text-left hover:bg-zinc-800 ${
-                  activeTrace?.id === t.id ? "bg-zinc-800 ring-1 ring-zinc-700" : ""
-                }`}
+                onClick={() => setSheet(null)}
+                className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800"
               >
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: KIND_COLOR[t.kind] }}
-                    title={t.kind}
-                  />
-                  <span className="truncate text-zinc-200">{t.input}</span>
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-2">
-                  <span className="truncate font-mono text-[10px] text-zinc-500">{t.notation}</span>
-                  {usageLabel(t.usage) && (
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-zinc-600">{usageLabel(t.usage)}</span>
-                  )}
-                </div>
+                ✕ close
               </button>
-            ))}
+            </div>
+            {sheet === "legend" ? <div className="space-y-1">{legendBody}</div> : pathsBody}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Active path strip */}
       {activeTrace && (
-        <div className="absolute bottom-3 left-1/2 z-10 w-[min(90%,800px)] -translate-x-1/2 rounded-lg border border-zinc-800 bg-zinc-900/95 px-3 py-2">
+        <div
+          className={`absolute left-1/2 z-10 w-[min(90%,800px)] -translate-x-1/2 rounded-lg border border-zinc-800 bg-zinc-900/95 px-3 py-2 ${
+            isTouch ? "bottom-16" : "bottom-3"
+          }`}
+        >
           <div className="flex items-center gap-2 text-xs">
             <span
               className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
@@ -402,41 +545,50 @@ export function GraphView({
       )}
 
       {!activeTrace && (
-        <div className="absolute bottom-3 left-3 z-10 text-[11px] text-zinc-600">
-          {nodes.length} concepts · {links.length} links — drag background to pan · scroll to zoom · click to open
+        <div className="absolute bottom-3 left-3 right-16 z-10 text-[11px] text-zinc-600">
+          {isTouch
+            ? `${nodes.length} concepts · one finger pans · pinch zooms · tap opens`
+            : `${nodes.length} concepts · ${links.length} links — drag background to pan · scroll to zoom · click to open`}
         </div>
       )}
 
-      {/* Camera controls */}
+      {/* Camera controls — finger-sized on touch */}
       <div className="absolute bottom-3 right-3 z-10 flex flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/90 text-sm">
         <button
           onClick={() => zoomBy(1.3)}
           title="Zoom in"
-          className="px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+          className={`text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 ${
+            isTouch ? "flex h-11 w-11 items-center justify-center" : "px-2.5 py-1.5"
+          }`}
         >
           +
         </button>
         <button
           onClick={() => zoomBy(1 / 1.3)}
           title="Zoom out"
-          className="border-t border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+          className={`border-t border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 ${
+            isTouch ? "flex h-11 w-11 items-center justify-center" : "px-2.5 py-1.5"
+          }`}
         >
           −
         </button>
         <button
           onClick={resetCamera}
           title="Reset camera"
-          className="border-t border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+          className={`border-t border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 ${
+            isTouch ? "flex h-11 w-11 items-center justify-center" : "px-2.5 py-1.5"
+          }`}
         >
           ⌖
         </button>
       </div>
 
       <svg
-        className="h-full w-full cursor-grab active:cursor-grabbing"
+        className="h-full w-full cursor-grab touch-none select-none active:cursor-grabbing"
         onPointerDown={(e) => onPointerDown(e)}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onWheel={onWheel}
       >
         <defs>
@@ -525,10 +677,15 @@ export function GraphView({
                   e.stopPropagation();
                   onPointerDown(e, n);
                 }}
-                onPointerEnter={() => setHovered(n.path)}
-                onPointerLeave={() => setHovered(null)}
-                onClick={() => onNavigate(n.path)}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === "mouse") setHovered(n.path);
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === "mouse") setHovered(null);
+                }}
               >
+                {/* Invisible finger-sized hit area on touch devices. */}
+                {isTouch && <circle r={Math.max(r + 14, 26)} fill="#000" fillOpacity={0} />}
                 {n.links === 0 && (
                   <circle r={r + 3} fill="none" stroke="#ef4444" strokeWidth={1.5 / view.k} opacity={0.8} />
                 )}

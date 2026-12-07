@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, setAuthToken, type AppConfig, type Concept, type ConformanceReport, type LogEntry, type ProfileInfo, type SearchHit, type TreeNode } from "./api";
-import { Tree } from "./components/Tree";
-import { ConceptView } from "./components/ConceptView";
-import { LogView } from "./components/LogView";
-import { ChatPanel } from "./components/ChatPanel";
-import { GraphView } from "./components/GraphView";
-import { HistoryView } from "./components/HistoryView";
-
-type View =
-  | { kind: "concept"; path: string }
-  | { kind: "log" }
-  | { kind: "graph" }
-  | { kind: "history"; path?: string }
-  | { kind: "empty" };
+import { DesktopLayout } from "./components/DesktopLayout";
+import { MobileLayout } from "./components/MobileLayout";
+import type { View } from "./components/Content";
+import { useIsMobile } from "./useIsMobile";
+import type { Workspace } from "./workspace";
 
 export default function App() {
   const [tree, setTree] = useState<TreeNode | null>(null);
@@ -30,6 +22,7 @@ export default function App() {
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<ProfileInfo["mode"] | null>(null);
   const [profile, setProfile] = useState<ProfileInfo | null>(null);
+  const isMobile = useIsMobile();
 
   const refresh = useCallback(() => {
     api
@@ -107,16 +100,22 @@ export default function App() {
     setQuery("");
   }, []);
 
+  // Chat is a side pane on desktop and a view on mobile; crossing the
+  // breakpoint must not leave a blank pane behind.
+  useEffect(() => {
+    if (!isMobile) setView((v) => (v.kind === "chat" ? { kind: "empty" } : v));
+  }, [isMobile]);
+
   if (needsToken) {
     return (
-      <div className="flex h-screen items-center justify-center">
+      <div className="flex h-dvh items-center justify-center p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             setTokenError(null);
             void submitKey(tokenInput.trim());
           }}
-          className="w-80 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5"
+          className="w-full max-w-80 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5"
         >
           <h1 className="text-sm font-bold tracking-wide text-cyan-300">understory 🌱</h1>
           <p className="mt-2 text-sm text-zinc-400">
@@ -137,7 +136,7 @@ export default function App() {
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder={authMode === "profiles" ? "Profile API key" : "Access token"}
             autoFocus
-            className="mt-3 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-cyan-600"
+            className="mt-3 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-base outline-none focus:border-cyan-600"
           />
           <button
             type="submit"
@@ -150,138 +149,26 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="flex h-screen">
-      {/* Sidebar */}
-      <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800">
-        <div className="border-b border-zinc-800 p-3">
-          <div className="flex items-center gap-2">
-            <h1 className="text-sm font-bold tracking-wide text-cyan-300">understory 🌱</h1>
-            {report && (
-              <span
-                title={`${report.conceptCount} concepts, ${report.issues.length} issues`}
-                className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  report.conformant
-                    ? "bg-emerald-900/60 text-emerald-300"
-                    : "bg-red-900/60 text-red-300"
-                }`}
-              >
-                {report.conformant ? "conformant" : "non-conformant"}
-              </span>
-            )}
-          </div>
-          {profile?.profile && (
-            <div className="mt-2 flex items-center gap-2 text-xs">
-              <span className="text-zinc-500">profile</span>
-              <span className="truncate font-medium text-zinc-200" title={profile.profile}>
-                {profile.profile}
-              </span>
-              <button
-                onClick={switchProfile}
-                title="Forget this key and open a different profile"
-                className="ml-auto rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                switch
-              </button>
-            </div>
-          )}
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search…"
-            className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm outline-none focus:border-cyan-600"
-          />
-        </div>
+  const workspace: Workspace = {
+    tree,
+    config,
+    report,
+    log,
+    view,
+    setView,
+    concept,
+    query,
+    setQuery,
+    hits,
+    chatOpen,
+    setChatOpen,
+    error,
+    profile,
+    graphRefreshKey,
+    openConcept,
+    onMutation,
+    switchProfile,
+  };
 
-        <div className="flex-1 overflow-y-auto p-2">
-          {hits ? (
-            <div className="space-y-1">
-              {hits.length === 0 && <p className="px-2 text-xs text-zinc-500">No matches.</p>}
-              {hits.map((h) => (
-                <button
-                  key={h.path}
-                  onClick={() => openConcept(h.path)}
-                  className="block w-full rounded px-2 py-1.5 text-left hover:bg-zinc-800"
-                >
-                  <div className="text-sm text-zinc-200">{h.title ?? h.path}</div>
-                  {h.snippet && <div className="truncate text-xs text-zinc-500">{h.snippet}</div>}
-                </button>
-              ))}
-            </div>
-          ) : tree ? (
-            <Tree
-              node={tree}
-              selected={view.kind === "concept" ? view.path : null}
-              onSelect={openConcept}
-            />
-          ) : (
-            <p className="px-2 text-xs text-zinc-500">Loading…</p>
-          )}
-        </div>
-
-        <div className="flex border-t border-zinc-800 text-xs">
-          <button
-            onClick={() => setView({ kind: "log" })}
-            className={`flex-1 px-2 py-2 hover:bg-zinc-800 ${view.kind === "log" ? "text-cyan-300" : "text-zinc-400"}`}
-          >
-            Log
-          </button>
-          <button
-            onClick={() => setView({ kind: "graph" })}
-            className={`flex-1 border-l border-zinc-800 px-2 py-2 hover:bg-zinc-800 ${view.kind === "graph" ? "text-cyan-300" : "text-zinc-400"}`}
-          >
-            Graph
-          </button>
-          <button
-            onClick={() => setView({ kind: "history" })}
-            className={`flex-1 border-l border-zinc-800 px-2 py-2 hover:bg-zinc-800 ${view.kind === "history" ? "text-cyan-300" : "text-zinc-400"}`}
-          >
-            History
-          </button>
-          <button
-            onClick={() => setChatOpen(!chatOpen)}
-            className="flex-1 border-l border-zinc-800 px-2 py-2 text-zinc-400 hover:bg-zinc-800"
-          >
-            {chatOpen ? "Hide chat" : "Chat"}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main */}
-      <main className={`min-w-0 flex-1 ${view.kind === "graph" ? "overflow-hidden" : "overflow-y-auto"}`}>
-        {error && <p className="p-6 text-sm text-red-400">{error}</p>}
-        {!error && view.kind === "empty" && (
-          <div className="flex h-full items-center justify-center text-zinc-600">
-            <p>Select a concept, or ask the agent →</p>
-          </div>
-        )}
-        {!error && view.kind === "concept" && concept && (
-          <ConceptView
-            concept={concept}
-            onNavigate={openConcept}
-            onShowHistory={(path) => setView({ kind: "history", path })}
-          />
-        )}
-        {!error && view.kind === "log" && <LogView entries={log} onNavigate={openConcept} />}
-        {!error && view.kind === "graph" && (
-          <GraphView refreshKey={graphRefreshKey} onNavigate={openConcept} />
-        )}
-        {!error && view.kind === "history" && (
-          <HistoryView
-            key={view.path ?? "all"}
-            initialPath={view.path}
-            onNavigate={openConcept}
-            onChanged={onMutation}
-          />
-        )}
-      </main>
-
-      {/* Chat */}
-      {chatOpen && (
-        <aside className="w-96 shrink-0 border-l border-zinc-800">
-          <ChatPanel config={config} onMutation={onMutation} onOpenConcept={openConcept} />
-        </aside>
-      )}
-    </div>
-  );
+  return isMobile ? <MobileLayout w={workspace} /> : <DesktopLayout w={workspace} />;
 }

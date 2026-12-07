@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
   ApiError,
@@ -7,6 +7,7 @@ import {
   type MutationRecord,
   type VersionInfo,
 } from "../api";
+import { useIsMobile } from "../useIsMobile";
 
 const RESULT_STYLES: Record<MutationRecord["result"], string> = {
   applied: "bg-emerald-900/60 text-emerald-300",
@@ -113,6 +114,18 @@ export function HistoryView({
   const [reason, setReason] = useState("");
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+  const detailRef = useRef<HTMLDivElement>(null);
+
+  // On phones the detail pane stacks below the list — bring it into view
+  // once its content has loaded (scrolling to the empty placeholder at
+  // selection time lands in the wrong place, and smooth scrolls here can be
+  // interrupted by the async layout shift).
+  useEffect(() => {
+    if (selectedId && detail && isMobile) {
+      detailRef.current?.scrollIntoView({ behavior: "instant", block: "start" });
+    }
+  }, [selectedId, detail, isMobile]);
 
   // Path filter applies on Enter / blur, not per keystroke.
   useEffect(() => {
@@ -143,10 +156,19 @@ export function HistoryView({
   );
 
   useEffect(() => {
-    setSelectedId(null);
-    setDetail(null);
     void load();
   }, [load]);
+
+  // Filter changes reload the list; only drop the selection once the
+  // selected record is actually gone from it (clearing on every reload
+  // raced with the filter debounce and wiped fresh clicks).
+  useEffect(() => {
+    if (selectedId && !loading && !records.some((r) => r.id === selectedId)) {
+      setSelectedId(null);
+      setDetail(null);
+      setVersions(null);
+    }
+  }, [records, loading, selectedId]);
 
   // Detail + versions for the selected record.
   useEffect(() => {
@@ -314,7 +336,7 @@ export function HistoryView({
         </div>
 
         {/* Detail */}
-        <div className="min-w-0">
+        <div ref={detailRef} className="min-w-0 scroll-mt-2">
           {!record && (
             <p className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 text-xs text-zinc-500">
               Select a record to see its diff, violations and versions.

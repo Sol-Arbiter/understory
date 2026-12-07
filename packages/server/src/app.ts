@@ -43,6 +43,16 @@ export function buildApp(host: MemoryHost, options: AppOptions = {}): Express {
   );
   app.use(express.json({ limit: "4mb" }));
 
+  // KB content and chat streams are private and per-caller: never cacheable
+  // by browsers or intermediaries. The PWA app shell refuses these routes
+  // too (packages/web/public/sw.js) — belt and braces.
+  const noStore: RequestHandler = (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  };
+  app.use("/api", noStore);
+  app.use("/mcp", noStore);
+
   // Routers close over one KnowledgeBase, so build them once per memory and
   // dispatch each request to the set belonging to the memory it resolved to.
   const routers = new WeakMap<KnowledgeBase, { mcp: Router; api: Router }>();

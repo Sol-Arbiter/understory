@@ -38,6 +38,13 @@ async function agentWrite(p: string, body: string, runId: string) {
   });
 }
 
+describe("cache policy", () => {
+  it("marks KB routes no-store so neither browsers nor the PWA shell cache them", async () => {
+    const res = await fetch(url("/api/guards"));
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
 describe("GET /api/guards", () => {
   it("reports the effective guard configuration", async () => {
     const res = await fetch(url("/api/guards"));
