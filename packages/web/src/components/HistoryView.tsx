@@ -43,11 +43,14 @@ function DiffView({ hunks }: { hunks: DiffHunk[] }) {
             <div
               key={li}
               className={
-                l.type === "added"
+                // Phones wrap long diff lines instead of scrolling; desktop
+                // keeps them on one line (the container scrolls there).
+                (l.type === "added"
                   ? "bg-emerald-950/50 px-3 text-emerald-300"
                   : l.type === "removed"
                     ? "bg-red-950/50 px-3 text-red-300"
-                    : "px-3 text-zinc-500"
+                    : "px-3 text-zinc-500") +
+                " whitespace-pre-wrap [overflow-wrap:break-word] lg:whitespace-pre"
               }
             >
               <span className="select-none">{l.type === "added" ? "+" : l.type === "removed" ? "-" : " "}</span>
@@ -271,7 +274,7 @@ export function HistoryView({
           value={pathInput}
           onChange={(e) => setPathInput(e.target.value)}
           placeholder="Filter by path (e.g. /facts/a.md)"
-          className="w-64 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs outline-none focus:border-cyan-600"
+          className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs outline-none focus:border-cyan-600 sm:w-64"
         />
         {pathFilter && (
           <button
@@ -288,9 +291,9 @@ export function HistoryView({
 
       {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
         {/* Record list */}
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           {loading && records.length === 0 && (
             <p className="px-2 text-xs text-zinc-500">Loading…</p>
           )}

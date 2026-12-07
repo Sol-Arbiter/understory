@@ -507,7 +507,7 @@ export function GraphView({
               ✕
             </button>
           </div>
-          <div className="mt-1 overflow-x-auto whitespace-nowrap font-mono text-[11px] text-zinc-400">
+          <div className="mt-1 font-mono text-[11px] text-zinc-400 [overflow-wrap:break-word] lg:overflow-x-auto lg:whitespace-nowrap">
             {activeTrace.notation}
           </div>
           {hopCount > 0 && (

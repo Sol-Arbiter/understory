@@ -16,6 +16,11 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* Long tokens (paths, ids) wrap at the pane edge instead of widening it.
+   Phones get the stronger `anywhere` below, which also lets table columns
+   shrink past an unbreakable token. */
+.markdown { overflow-wrap: break-word; }
+
 .markdown h1 { @apply text-xl font-bold mt-6 mb-2 text-cyan-300; }
 .markdown h2 { @apply text-lg font-semibold mt-5 mb-2; }
 .markdown p { @apply my-2 leading-relaxed; }
@@ -24,8 +29,22 @@ body {
 .markdown pre { @apply bg-zinc-900 border border-zinc-800 rounded-lg p-3 my-3 overflow-x-auto; }
 .markdown pre code { @apply bg-transparent p-0 text-zinc-200; }
 .markdown a { @apply text-cyan-400 hover:underline; }
-/* Wide tables scroll instead of blowing out the pane (phones especially). */
+/* Wide tables scroll instead of blowing out the pane on desktop. */
 .markdown table { @apply my-3 block max-w-full overflow-x-auto text-sm; }
+
+/* Phones reflow to the viewport width — nothing scrolls sideways: code and
+   diffs wrap, tables squeeze their cells, long tokens break mid-word.
+   `anywhere` (not `break-word`) because table columns size to min-content
+   and only `anywhere` lets that shrink below an unbreakable token. */
+@media (max-width: 1023px) {
+  .markdown { overflow-wrap: anywhere; }
+  .markdown pre { white-space: pre-wrap; overflow-wrap: break-word; overflow-x: visible; }
+  .markdown table { display: table; width: 100%; }
+  .markdown th, .markdown td { padding-left: 0.5rem; padding-right: 0.5rem; }
+}
+
+/* Diagrams shrink to fit the pane instead of scrolling. */
+.mermaid-diagram svg { max-width: 100% !important; height: auto; }
 
 /* Coarse pointers get finger-sized link targets (mobile only). */
 @media (pointer: coarse) {
