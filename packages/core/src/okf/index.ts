@@ -45,3 +45,5 @@ export {
   type MutationRecordResult,
   type MutationViolationRecord,
 } from "./history.js";
+export { unifiedDiff, type DiffLine, type DiffHunk } from "../util/diff.js";
+

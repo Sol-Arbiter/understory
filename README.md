@@ -288,6 +288,11 @@ agent runs. Rejected writes change nothing and return retryable errors;
 destructive changes stay possible via an explicit, recorded `override`.
 Details and tuning: [docs/GUARDS.md](docs/GUARDS.md).
 
+The web UI's **History** view shows every applied and rejected mutation with
+diffs and rejection reasons, lists retained versions of each document, and
+restores them conflict-checked — history is append-only, git is never
+rewritten. API and semantics: [docs/RECOVERY.md](docs/RECOVERY.md).
+
 ## Tests
 
 ```bash

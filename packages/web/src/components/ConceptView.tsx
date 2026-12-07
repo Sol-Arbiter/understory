@@ -22,9 +22,12 @@ function resolveHref(href: string, docPath: string): string | null {
 export function ConceptView({
   concept,
   onNavigate,
+  onShowHistory,
 }: {
   concept: Concept;
   onNavigate: (path: string) => void;
+  /** Opens the mutation history filtered to this concept (omitted for reserved files). */
+  onShowHistory?: (path: string) => void;
 }) {
   const fm = concept.frontmatter;
   const isReserved = /(^|\/)(index|log)\.md$/.test(concept.path);
@@ -72,7 +75,18 @@ export function ConceptView({
               ))}
             </div>
           )}
-          <p className="mt-2 font-mono text-xs text-zinc-600">{concept.path}</p>
+          <p className="mt-2 flex items-center gap-2 font-mono text-xs text-zinc-600">
+            {concept.path}
+            {onShowHistory && !isReserved && (
+              <button
+                onClick={() => onShowHistory(concept.path)}
+                className="rounded border border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500 hover:border-cyan-800 hover:text-cyan-300"
+                title="Mutation history and version restore for this concept"
+              >
+                history
+              </button>
+            )}
+          </p>
         </div>
       )}
 

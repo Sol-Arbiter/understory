@@ -241,7 +241,7 @@ export class KnowledgeBase {
       }
 
       const beforeHash = existing ? contentHash(existing.raw) : undefined;
-      if (existing) await this.snapshotBefore(existing.raw);
+      if (existing) await this.persistSnapshot(existing.raw);
 
       const concept = await this.writeGuarded(canonical, frontmatter, body, {
         action: existing ? "Update" : "Creation",
@@ -250,6 +250,7 @@ export class KnowledgeBase {
         beforeHash,
         bodyChars: { before: existing?.body.length ?? 0, after: body.length },
       });
+      await this.persistSnapshot(concept.raw);
 
       await this.afterMutation(concept.path, existing ? "Update" : "Creation", logSummary);
       await this.record({
@@ -326,7 +327,7 @@ export class KnowledgeBase {
       }
 
       const beforeHash = contentHash(existing.raw);
-      await this.snapshotBefore(existing.raw);
+      await this.persistSnapshot(existing.raw);
 
       const concept = await this.writeGuarded(canonical, plannedFrontmatter, plannedBody, {
         action: "Update",
@@ -335,6 +336,7 @@ export class KnowledgeBase {
         beforeHash,
         bodyChars: { before: existing.body.length, after: plannedBody.length },
       });
+      await this.persistSnapshot(concept.raw);
 
       await this.afterMutation(concept.path, "Update", logSummary);
       await this.record({
@@ -388,7 +390,7 @@ export class KnowledgeBase {
       }
 
       const beforeHash = contentHash(existing.raw);
-      await this.snapshotBefore(existing.raw);
+      await this.persistSnapshot(existing.raw);
       await this.bundle.deleteConcept(canonical);
       await this.afterMutation(canonical, "Deletion", logSummary);
       await this.record({
@@ -457,8 +459,9 @@ export class KnowledgeBase {
               continue;
             }
             const beforeRaw = await this.mutationStore.readSnapshot(rec.beforeHash);
-            if (currentRaw !== null) await this.snapshotBefore(currentRaw); // keep the bad state inspectable
+            if (currentRaw !== null) await this.persistSnapshot(currentRaw); // keep the bad state inspectable
             await writeFileAtomic(abs, beforeRaw);
+            await this.persistSnapshot(beforeRaw);
           }
           report.restored.push(rec.path);
           await this.record({
@@ -534,8 +537,9 @@ export class KnowledgeBase {
       }
 
       const beforeHash = existing ? contentHash(existing.raw) : undefined;
-      if (existing) await this.snapshotBefore(existing.raw);
+      if (existing) await this.persistSnapshot(existing.raw);
       const concept = await this.bundle.writeConcept(canonical, frontmatter as ConceptFrontmatter, body);
+      await this.persistSnapshot(concept.raw);
 
       const summary = `Restored [${canonical.split("/").pop()}](${canonical}) to version ${snapshotHash.slice(0, 12)} — ${opts.reason}`;
       await this.afterMutation(concept.path, existing ? "Update" : "Creation", summary);
@@ -670,7 +674,7 @@ export class KnowledgeBase {
     }
   }
 
-  private async snapshotBefore(raw: string): Promise<void> {
+  private async persistSnapshot(raw: string): Promise<void> {
     try {
       await this.mutationStore.writeSnapshot(raw);
     } catch (err) {

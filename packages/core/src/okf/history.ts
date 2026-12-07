@@ -187,8 +187,9 @@ export class MutationStore {
 
   /**
    * Keep at most `maxRecords` (newest); drop snapshots no surviving record
-   * references as a `beforeHash`. Best-effort: pruning must never break an
-   * append, so failures surface to the caller's catch.
+   * references (as a beforeHash OR afterHash — both are restore targets).
+   * Best-effort: pruning must never break an append, so failures surface to
+   * the caller's catch.
    */
   private async prune(): Promise<void> {
     const records = await this.all(); // append order
@@ -199,7 +200,7 @@ export class MutationStore {
       keep.map((r) => JSON.stringify(r)).join("\n") + "\n"
     );
     const referenced = new Set(
-      keep.map((r) => r.beforeHash).filter((h): h is string => !!h)
+      keep.flatMap((r) => [r.beforeHash, r.afterHash]).filter((h): h is string => !!h)
     );
     let files: string[];
     try {

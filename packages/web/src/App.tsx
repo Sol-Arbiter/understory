@@ -5,11 +5,13 @@ import { ConceptView } from "./components/ConceptView";
 import { LogView } from "./components/LogView";
 import { ChatPanel } from "./components/ChatPanel";
 import { GraphView } from "./components/GraphView";
+import { HistoryView } from "./components/HistoryView";
 
 type View =
   | { kind: "concept"; path: string }
   | { kind: "log" }
   | { kind: "graph" }
+  | { kind: "history"; path?: string }
   | { kind: "empty" };
 
 export default function App() {
@@ -220,19 +222,25 @@ export default function App() {
         <div className="flex border-t border-zinc-800 text-xs">
           <button
             onClick={() => setView({ kind: "log" })}
-            className={`flex-1 px-3 py-2 hover:bg-zinc-800 ${view.kind === "log" ? "text-cyan-300" : "text-zinc-400"}`}
+            className={`flex-1 px-2 py-2 hover:bg-zinc-800 ${view.kind === "log" ? "text-cyan-300" : "text-zinc-400"}`}
           >
             Log
           </button>
           <button
             onClick={() => setView({ kind: "graph" })}
-            className={`flex-1 border-l border-zinc-800 px-3 py-2 hover:bg-zinc-800 ${view.kind === "graph" ? "text-cyan-300" : "text-zinc-400"}`}
+            className={`flex-1 border-l border-zinc-800 px-2 py-2 hover:bg-zinc-800 ${view.kind === "graph" ? "text-cyan-300" : "text-zinc-400"}`}
           >
             Graph
           </button>
           <button
+            onClick={() => setView({ kind: "history" })}
+            className={`flex-1 border-l border-zinc-800 px-2 py-2 hover:bg-zinc-800 ${view.kind === "history" ? "text-cyan-300" : "text-zinc-400"}`}
+          >
+            History
+          </button>
+          <button
             onClick={() => setChatOpen(!chatOpen)}
-            className="flex-1 border-l border-zinc-800 px-3 py-2 text-zinc-400 hover:bg-zinc-800"
+            className="flex-1 border-l border-zinc-800 px-2 py-2 text-zinc-400 hover:bg-zinc-800"
           >
             {chatOpen ? "Hide chat" : "Chat"}
           </button>
@@ -248,11 +256,23 @@ export default function App() {
           </div>
         )}
         {!error && view.kind === "concept" && concept && (
-          <ConceptView concept={concept} onNavigate={openConcept} />
+          <ConceptView
+            concept={concept}
+            onNavigate={openConcept}
+            onShowHistory={(path) => setView({ kind: "history", path })}
+          />
         )}
         {!error && view.kind === "log" && <LogView entries={log} onNavigate={openConcept} />}
         {!error && view.kind === "graph" && (
           <GraphView refreshKey={graphRefreshKey} onNavigate={openConcept} />
+        )}
+        {!error && view.kind === "history" && (
+          <HistoryView
+            key={view.path ?? "all"}
+            initialPath={view.path}
+            onNavigate={openConcept}
+            onChanged={onMutation}
+          />
         )}
       </main>
 

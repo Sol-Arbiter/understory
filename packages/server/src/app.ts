@@ -6,6 +6,7 @@ import type { KnowledgeBase } from "@understory/core";
 import { mcpRouter } from "./mcp/http.js";
 import { browseRouter } from "./api/browse.js";
 import { chatRouter } from "./api/chat.js";
+import { historyRouter } from "./api/history.js";
 import type { MemoryHost, ResolvedMemory } from "./host.js";
 
 export interface AppOptions {
@@ -48,7 +49,10 @@ export function buildApp(host: MemoryHost, options: AppOptions = {}): Express {
   const routersFor = (kb: KnowledgeBase) => {
     let set = routers.get(kb);
     if (!set) {
-      set = { mcp: mcpRouter(kb), api: express.Router().use(browseRouter(kb)).use(chatRouter(kb)) };
+      set = {
+        mcp: mcpRouter(kb),
+        api: express.Router().use(browseRouter(kb)).use(chatRouter(kb)).use(historyRouter(kb)),
+      };
       routers.set(kb, set);
     }
     return set;

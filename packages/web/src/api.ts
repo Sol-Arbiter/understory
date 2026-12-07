@@ -12,6 +12,8 @@ export interface Concept {
   path: string;
   frontmatter: Record<string, unknown> & { type: string };
   body: string;
+  /** sha256 of the raw document — the content revision for conflict-checked writes. */
+  revision: string;
 }
 
 export interface SearchHit {
@@ -84,6 +86,71 @@ export interface AppConfig {
   fallbackConfigured: boolean;
 }
 
+// ── Mutation history & recovery ────────────────────────────────────────
+
+export interface MutationViolation {
+  code: string;
+  message: string;
+  hint?: string;
+}
+
+export interface MutationRecord {
+  id: string;
+  /** ISO timestamp. */
+  at: string;
+  action: "Creation" | "Update" | "Deletion" | "Restore";
+  result: "applied" | "rejected" | "rolled-back";
+  path: string;
+  actor: string;
+  profile?: string | null;
+  runId?: string;
+  tool?: string;
+  summary: string;
+  /** Why a rejected mutation was refused. */
+  violations?: MutationViolation[];
+  /** Reason attached to an explicit destructive override. */
+  override?: { reason: string };
+  beforeHash?: string;
+  afterHash?: string;
+  bodyChars?: { before: number; after: number };
+  rollbackOf?: string[];
+}
+
+export interface DiffLine {
+  type: "context" | "added" | "removed";
+  text: string;
+}
+
+export interface DiffHunk {
+  aStart: number;
+  bStart: number;
+  aCount: number;
+  bCount: number;
+  lines: DiffLine[];
+}
+
+export interface HistoryDetail {
+  record: MutationRecord;
+  hasBefore: boolean;
+  hasAfter: boolean;
+  /** Null for rejected records (nothing changed) or when snapshots were pruned. */
+  hunks: DiffHunk[] | null;
+}
+
+export interface VersionInfo {
+  hash: string;
+  at: string;
+  label: string;
+  recordId: string;
+  current: boolean;
+  restorable: boolean;
+}
+
+export interface HistoryPage {
+  records: MutationRecord[];
+  nextBeforeId: string | null;
+}
+
 const TOKEN_KEY = "understory-token";
 
 export function getAuthToken(): string {
@@ -123,19 +190,38 @@ export function apiUrl(path: string): string {
   return new URL(path.replace(/^\//, ""), document.baseURI).toString();
 }
 
+/** Read a failed response once: message for the ApiError, parsed body as details. */
+async function toError(res: Response): Promise<ApiError & { details?: unknown }> {
+  const text = await res.text();
+  let details: unknown;
+  let authMode: ProfileInfo["mode"] | undefined;
+  try {
+    details = JSON.parse(text);
+    const mode = (details as { mode?: unknown }).mode;
+    if (mode === "single" || mode === "profiles") authMode = mode;
+  } catch {
+    // Not JSON: no structured details.
+  }
+  const err = new ApiError(res.status, `${res.status} ${text}`, authMode) as ApiError & {
+    details?: unknown;
+  };
+  err.details = details;
+  return err;
+}
+
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(apiUrl(url), { headers: authHeaders() });
-  if (!res.ok) {
-    const body = await res.text();
-    let authMode: ProfileInfo["mode"] | undefined;
-    try {
-      const mode = (JSON.parse(body) as { mode?: unknown }).mode;
-      if (mode === "single" || mode === "profiles") authMode = mode;
-    } catch {
-      // Not JSON: no mode to report.
-    }
-    throw new ApiError(res.status, `${res.status} ${body}`, authMode);
-  }
+  if (!res.ok) throw await toError(res);
+  return res.json();
+}
+
+async function post<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(apiUrl(url), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await toError(res);
   return res.json();
 }
 
@@ -150,4 +236,31 @@ export const api = {
   trace: (id: string) => get<QueryTrace>(`/api/trace?id=${encodeURIComponent(id)}`),
   config: () => get<AppConfig>("/api/config"),
   profile: () => get<ProfileInfo>("/api/profile"),
+
+  // Mutation history & recovery (docs/RECOVERY.md).
+  history: (opts: { path?: string; result?: string; limit?: number; beforeId?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (opts.path) q.set("path", opts.path);
+    if (opts.result) q.set("result", opts.result);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    if (opts.beforeId) q.set("beforeId", opts.beforeId);
+    const qs = q.toString();
+    return get<HistoryPage>(`/api/history${qs ? `?${qs}` : ""}`);
+  },
+  historyRecord: (id: string) => get<HistoryDetail>(`/api/history/${encodeURIComponent(id)}`),
+  historyContent: (id: string, which: "before" | "after") =>
+    get<{ hash: string; content: string }>(
+      `/api/history/${encodeURIComponent(id)}/content?which=${which}`
+    ),
+  versions: (path: string) =>
+    get<{ path: string; currentHash: string | null; versions: VersionInfo[] }>(
+      `/api/history/versions?path=${encodeURIComponent(path)}`
+    ),
+  restore: (body: {
+    path: string;
+    snapshotHash: string;
+    expectedCurrentHash?: string;
+    reason: string;
+  }) => post<{ path: string; revision: string }>("/api/restore", body),
+  guards: () => get<{ config: Record<string, number | boolean> }>("/api/guards"),
 };
