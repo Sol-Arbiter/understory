@@ -1,6 +1,7 @@
 import express, { type Router } from "express";
 import { convertToModelMessages, type UIMessage } from "ai";
 import { streamChat, type KnowledgeBase } from "@understory/core";
+import type { ResolvedMemory } from "../host.js";
 
 interface ChatBody {
   messages: UIMessage[];
@@ -25,6 +26,8 @@ export function chatRouter(kb: KnowledgeBase): Router {
     const { result } = await streamChat(kb, convertToModelMessages(messages), {
       model,
       abortSignal: requestAbort.signal,
+      actor: "web-ui",
+      profile: (res.locals.memory as ResolvedMemory | undefined)?.profile ?? null,
     });
     const response = result.toUIMessageStreamResponse();
     res.status(response.status);

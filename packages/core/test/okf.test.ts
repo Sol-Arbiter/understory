@@ -110,7 +110,9 @@ describe("log (spec §7)", () => {
   it("appends newest-first with action bullets under ISO date headings", async () => {
     await kb.writeConcept("/one.md", { type: "T", title: "One" }, "x", "Created one.");
     await kb.writeConcept("/one.md", { type: "T", title: "One" }, "y", "Updated one.");
-    await kb.deleteConcept("/one.md", "Removed one.");
+    await kb.deleteConcept("/one.md", "Removed one.", {
+      override: { confirmed: true, reason: "Intentional test deletion for the log assertion." },
+    });
 
     const log = await fs.readFile(path.join(root, "log.md"), "utf-8");
     expect(log).toMatch(/^# Directory Update Log/);
@@ -411,7 +413,9 @@ describe("empty directory pruning (#10)", () => {
   it("prunes a directory left holding only its index.md after the last concept is deleted", async () => {
     await kb.writeConcept("/family/children/kid.md", { type: "Person", title: "Kid" }, "x", "add");
     await kb.writeConcept("/family/parent.md", { type: "Person", title: "Parent" }, "x", "add");
-    await kb.deleteConcept("/family/children/kid.md", "moved elsewhere");
+    await kb.deleteConcept("/family/children/kid.md", "moved elsewhere", {
+      override: { confirmed: true, reason: "Intentional test deletion to exercise directory pruning." },
+    });
 
     // /family/children held only index.md → gone; /family still has parent.md → kept.
     await expect(fs.access(path.join(root, "family/children"))).rejects.toThrow();
@@ -424,7 +428,9 @@ describe("empty directory pruning (#10)", () => {
   it("prunes emptied ancestor chains but never the root", async () => {
     await kb.writeConcept("/a/b/c/deep.md", { type: "T", title: "Deep" }, "x", "add");
     await kb.writeConcept("/other/keep.md", { type: "T", title: "Keep" }, "x", "add");
-    await kb.deleteConcept("/a/b/c/deep.md", "gone");
+    await kb.deleteConcept("/a/b/c/deep.md", "gone", {
+      override: { confirmed: true, reason: "Intentional test deletion to exercise ancestor pruning." },
+    });
 
     for (const dir of ["a/b/c", "a/b", "a"]) {
       await expect(fs.access(path.join(root, dir))).rejects.toThrow();

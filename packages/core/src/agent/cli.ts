@@ -21,11 +21,11 @@ const kb = new KnowledgeBase(bundleRoot, {
 });
 
 if (mode === "query") {
-  const { answer, steps } = await runQuery(kb, input);
+  const { answer, steps } = await runQuery(kb, input, { actor: "cli" });
   console.log(answer);
   console.error(`\n[${steps} steps]`);
 } else {
-  const outcome = await runMutation(kb, input);
+  const outcome = await runMutation(kb, input, { actor: "cli" });
   if (outcome.ok) {
     console.log(outcome.result.summary);
     console.error(

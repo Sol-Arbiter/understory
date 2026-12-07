@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "../util/atomic-write.js";
 import type { Bundle } from "./bundle.js";
 import type { LogAction, LogEntry } from "./types.js";
 
@@ -49,7 +50,7 @@ export async function appendLog(
       }
     }
   }
-  await fs.writeFile(logPath, content, "utf-8");
+  await writeFileAtomic(logPath, content);
 }
 
 /** Parse the root log.md into structured entries (best-effort, permissive). */

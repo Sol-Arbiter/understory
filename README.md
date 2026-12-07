@@ -278,6 +278,16 @@ Memory is a graph, not a pile of notes, and graphs rot: concepts go **orphaned**
 
 This design mirrors the pattern in Karpathy's [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) (index.md + log.md, create-vs-enrich, lint for orphans). Deferred from that pattern until scale warrants: an explicit page-type schema, and hybrid FTS5+embedding search (the naive scan in `search.ts` is fine into the low thousands of concepts).
 
+## Mutation safety
+
+Writes from the agent, the web UI, MCP, dreams and the CLI all pass through
+deterministic guards (empty-write, content-loss, truncation, stale-revision,
+unconfirmed-deletion checks), an atomic append-only mutation history with
+content snapshots under `.understory/`, and per-run rollback of incomplete
+agent runs. Rejected writes change nothing and return retryable errors;
+destructive changes stay possible via an explicit, recorded `override`.
+Details and tuning: [docs/GUARDS.md](docs/GUARDS.md).
+
 ## Tests
 
 ```bash

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { generateText, streamText, stepCountIs, type LanguageModel, type ModelMessage } from "ai";
 import type { KnowledgeBase } from "../okf/index.js";
 import {
@@ -10,6 +11,8 @@ import { withFallback } from "../providers/fallback.js";
 import { buildSystemPrompt } from "./system-prompt.js";
 import { buildReadTools, buildWriteTools, formatTree } from "./tools.js";
 import { TraceRecorder, TraceStore, type TraceUsage } from "./trace.js";
+import { RunContext } from "./run-context.js";
+import { clearHotMemory } from "./hot-memory.js";
 import { parseDuration } from "../util/duration.js";
 
 const DEFAULT_MAX_STEPS = 12;
@@ -20,6 +23,12 @@ export interface AgentOptions {
   abortSignal?: AbortSignal;
   /** Total deadline for the model run. Defaults to LLM_TIMEOUT; no deadline when neither is set. */
   timeoutMs?: number;
+  /** Origin label recorded in the mutation history (e.g. "web-ui", "dream", "mcp-http"). */
+  actor?: string;
+  /** Profile this run serves, when the KB is profile-scoped. */
+  profile?: string | null;
+  /** Reuse an existing run id (e.g. to correlate a retry); a fresh one otherwise. */
+  runId?: string;
 }
 
 export interface QueryResult {
@@ -35,12 +44,14 @@ export interface MutationResult {
   filesChanged: string[];
   steps: number;
   traceId: string;
+  /** Correlation id for this run's mutation history and rollback. */
+  runId: string;
 }
 
 export type MutationOutcome =
   | { ok: true; result: MutationResult }
-  | { ok: false; status: "partial"; filesChanged: string[]; error: string; traceId: string }
-  | { ok: false; status: "failed"; error: string };
+  | { ok: false; status: "partial"; filesChanged: string[]; error: string; traceId?: string; runId: string }
+  | { ok: false; status: "failed"; error: string; runId: string };
 
 interface ResolvedAgentModel {
   model: LanguageModel;
@@ -157,6 +168,40 @@ function hitStepLimit(
   return result.steps.length >= maxSteps && result.finishReason === "tool-calls";
 }
 
+/** Finish reasons that mean the run did NOT complete — its writes are suspect. */
+function incompleteFinish(reason: string): boolean {
+  return reason === "length" || reason === "content-filter" || reason === "error";
+}
+
+/**
+ * Undo everything one incomplete run changed. Called when a mutation run ends
+ * abnormally (step limit, truncation, content filter, provider error, abort).
+ * Best-effort by design: a rollback problem must never mask the run's own
+ * outcome, so failures are logged, not thrown.
+ */
+async function rollbackIncompleteRun(
+  kb: KnowledgeBase,
+  runId: string,
+  changedCount: number
+): Promise<string | null> {
+  if (changedCount === 0) return null;
+  try {
+    const report = await kb.rollbackRun(runId);
+    if (report.restored.length > 0) {
+      // The rolled-back writes poisoned the short-term working set.
+      clearHotMemory(kb);
+      return `Reverted ${report.restored.length} file(s) from the incomplete run`;
+    }
+    if (report.conflicts.length > 0) {
+      return `Some files changed after the run and were left untouched (${report.conflicts.length} conflict(s))`;
+    }
+    return null;
+  } catch (err) {
+    console.error(`[understory] rollback of run ${runId} failed: ${errorMessage(err)}`);
+    return null;
+  }
+}
+
 /**
  * Abort signal for a model run: fires when the caller cancels (always
  * honored) or when the configured deadline expires (opt-in). Undefined when
@@ -237,6 +282,11 @@ export async function runMutation(
   const ctx = await promptContext(kb, "mutate");
   const recorder = new TraceRecorder();
   const filesChanged = new Set<string>();
+  const run = new RunContext(kb, {
+    actor: options.actor ?? "agent",
+    profile: options.profile ?? null,
+    runId: options.runId,
+  });
   const maxSteps = resolveMaxSteps().steps;
   let modelChain: string[] = [];
   try {
@@ -247,21 +297,39 @@ export async function runMutation(
       abortSignal: modelAbortSignal(options),
       system: buildSystemPrompt(ctx),
       prompt: instruction,
-      tools: { ...buildReadTools(kb, recorder), ...buildWriteTools(kb, filesChanged, recorder) },
+      tools: { ...buildReadTools(kb, recorder, run), ...buildWriteTools(kb, filesChanged, recorder, run) },
       stopWhen: stepCountIs(maxSteps),
       temperature: 0.2,
     });
-    if (hitStepLimit(result, maxSteps)) {
+    const truncated = incompleteFinish(result.finishReason);
+    if (hitStepLimit(result, maxSteps) || truncated) {
       const files = [...filesChanged].sort();
+      const rollbackNote = await rollbackIncompleteRun(kb, run.runId, files.length);
+      const reason = hitStepLimit(result, maxSteps)
+        ? `used all ${maxSteps} steps without finishing`
+        : `ended unexpectedly (finishReason: ${result.finishReason}) — the response was incomplete`;
       const message =
-        `The run used all ${maxSteps} steps and was stopped before it finished` +
-        (files.length > 0 ? "; the files it changed may be incomplete" : " or changed any file") +
+        `The run ${reason}; a mutation run that does not finish cleanly is treated as unreliable` +
+        (files.length > 0 ? ` and its ${files.length} change(s) were reverted` : " and changed no file") +
+        (rollbackNote ? `. ${rollbackNote}` : "") +
         `. Raise AGENT_MAX_STEPS to give it more room.`;
-      const trace = recorder.finalize("mutation", instruction, message, "step-limit", modelChain, sumStepsUsage(result.steps));
+      const trace = recorder.finalize(
+        "mutation",
+        instruction,
+        message,
+        hitStepLimit(result, maxSteps) ? "step-limit" : "failed",
+        modelChain,
+        sumStepsUsage(result.steps)
+      );
       await traceStore(kb).save(trace);
-      return files.length > 0
-        ? { ok: false, status: "partial", filesChanged: files, error: message, traceId: trace.id }
-        : { ok: false, status: "failed", error: message };
+      return {
+        ok: false,
+        status: files.length > 0 ? "partial" : "failed",
+        filesChanged: files,
+        error: message,
+        traceId: trace.id,
+        runId: run.runId,
+      };
     }
     // A run that wrote nothing AND said nothing is a stalled/flaked model.
     // Writing nothing while explaining why (knowledge already present,
@@ -270,7 +338,7 @@ export async function runMutation(
       const message = "Mutation returned an empty response without changing any files.";
       const trace = recorder.finalize("mutation", instruction, message, "failed", modelChain, sumStepsUsage(result.steps));
       await traceStore(kb).save(trace);
-      return { ok: false, status: "failed", error: message };
+      return { ok: false, status: "failed", error: message, runId: run.runId };
     }
     const trace = recorder.finalize("mutation", instruction, result.text, "success", modelChain, sumStepsUsage(result.steps));
     await traceStore(kb).save(trace);
@@ -281,24 +349,35 @@ export async function runMutation(
         filesChanged: [...filesChanged].sort(),
         steps: result.steps.length,
         traceId: trace.id,
+        runId: run.runId,
       },
     };
   } catch (err) {
+    // Abort, timeout or provider error: anything the run already wrote is
+    // incomplete by definition — put the bundle back.
     const files = [...filesChanged].sort();
-    const message = errorMessage(err);
-    if (files.length > 0) {
-      const summary = `Partial mutation: ${files.length} file(s) changed before failure. Error: ${message}`;
-      const trace = recorder.finalize("mutation", instruction, summary, "partial", modelChain);
-      await traceStore(kb).save(trace);
-      return { ok: false, status: "partial", filesChanged: files, error: message, traceId: trace.id };
-    }
-    const trace = recorder.finalize("mutation", instruction, message, "failed", modelChain);
+    const rollbackNote = await rollbackIncompleteRun(kb, run.runId, files.length);
+    const message = rollbackNote ? `${errorMessage(err)} (${rollbackNote})` : errorMessage(err);
+    const trace = recorder.finalize(
+      "mutation",
+      instruction,
+      files.length > 0 ? `Partial mutation reverted: ${message}` : message,
+      files.length > 0 ? "partial" : "failed",
+      modelChain
+    );
     await traceStore(kb).save(trace);
-    return { ok: false, status: "failed", error: message };
+    return files.length > 0
+      ? { ok: false, status: "partial", filesChanged: files, error: message, traceId: trace.id, runId: run.runId }
+      : { ok: false, status: "failed", error: message, runId: run.runId };
   }
 }
 
-/** Interactive chat — full toolset, streaming. Caller converts to a UI stream response. */
+/**
+ * Interactive chat — full toolset, streaming. Caller converts to a UI stream
+ * response. Abnormal endings (step limit, truncation, abort, provider error)
+ * trigger the same per-run rollback as runMutation; the rollback runs inside
+ * onFinish, after the response stream has ended.
+ */
 export async function streamChat(
   kb: KnowledgeBase,
   messages: ModelMessage[],
@@ -307,6 +386,11 @@ export async function streamChat(
   const ctx = await promptContext(kb, "chat");
   const recorder = new TraceRecorder();
   const filesChanged = new Set<string>();
+  const run = new RunContext(kb, {
+    actor: options.actor ?? "web-ui",
+    profile: options.profile ?? null,
+    runId: options.runId,
+  });
   const maxSteps = resolveMaxSteps().steps;
   let modelChain: string[] = [];
   // The user turn that started this run, for the trace record.
@@ -327,21 +411,32 @@ export async function streamChat(
       abortSignal: modelAbortSignal(options),
       system: buildSystemPrompt(ctx),
       messages,
-      tools: { ...buildReadTools(kb, recorder), ...buildWriteTools(kb, filesChanged, recorder) },
+      tools: { ...buildReadTools(kb, recorder, run), ...buildWriteTools(kb, filesChanged, recorder, run) },
       stopWhen: stepCountIs(maxSteps),
       onFinish: async ({ text, totalUsage, steps, finishReason }) => {
+        const usage =
+          totalUsage && (totalUsage.inputTokens != null || totalUsage.outputTokens != null)
+            ? { inputTokens: totalUsage.inputTokens ?? 0, outputTokens: totalUsage.outputTokens ?? 0 }
+            : undefined;
+        const stepLimited = hitStepLimit({ steps, finishReason }, maxSteps);
+        const incomplete = stepLimited || incompleteFinish(String(finishReason));
+        if (incomplete && filesChanged.size > 0) {
+          await rollbackIncompleteRun(kb, run.runId, filesChanged.size);
+        }
         // Persist only turns that actually touched the bundle.
         if (recorder.steps.length > 0) {
-          const usage =
-            totalUsage && (totalUsage.inputTokens != null || totalUsage.outputTokens != null)
-              ? { inputTokens: totalUsage.inputTokens ?? 0, outputTokens: totalUsage.outputTokens ?? 0 }
-              : undefined;
-          const outcome = hitStepLimit({ steps, finishReason }, maxSteps) ? "step-limit" : "success";
-          await traceStore(kb).save(recorder.finalize("chat", input, text, outcome, modelChain, usage));
+          const outcome = incomplete
+            ? stepLimited
+              ? "step-limit"
+              : "failed"
+            : "success";
+          await traceStore(kb).save(
+            recorder.finalize("chat", input, text, outcome, modelChain, usage)
+          );
         }
       },
     });
-    return { result, filesChanged };
+    return { result, filesChanged, runId: run.runId };
   } catch (err) {
     const outcome = filesChanged.size > 0 ? "partial" : "failed";
     await traceStore(kb).save(recorder.finalize("chat", input, errorMessage(err), outcome, modelChain));

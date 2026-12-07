@@ -18,7 +18,7 @@ export function mcpRouter(kb: KnowledgeBase): Router {
     const abortRequest = () => requestAbort.abort();
     req.once("aborted", abortRequest);
 
-    const server = await buildMcpServer(kb, requestAbort.signal);
+    const server = await buildMcpServer(kb, requestAbort.signal, "mcp-http");
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
       enableJsonResponse: true, // one JSON reply per request — no long-lived SSE

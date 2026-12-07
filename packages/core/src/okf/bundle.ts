@@ -2,6 +2,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parseDoc, serializeDoc, hasNonEmptyType, findPlainObjectKeys } from "./frontmatter.js";
+import { scanFences } from "./guards.js";
+import { writeFileAtomic } from "../util/atomic-write.js";
+import { contentHash } from "../util/hash.js";
 import { RESERVED_FILENAMES } from "./types.js";
 import type { Concept, ConceptFrontmatter, TreeNode } from "./types.js";
 
@@ -90,7 +93,13 @@ export class Bundle {
       throw new BundleError(`Concept not found: ${canonical}`, "NOT_FOUND");
     }
     const { frontmatter, body } = parseDoc(raw);
-    return { path: canonical, frontmatter: frontmatter as ConceptFrontmatter, body, raw };
+    return {
+      path: canonical,
+      frontmatter: frontmatter as ConceptFrontmatter,
+      body,
+      raw,
+      revision: contentHash(raw),
+    };
   }
 
   async readFileRaw(bundlePath: string): Promise<string> {
@@ -131,9 +140,17 @@ export class Bundle {
       timestamp: new Date().toISOString(),
     };
     const abs = this.resolve(canonical);
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, serializeDoc(stamped, body), "utf-8");
-    return { path: canonical, frontmatter: stamped, body, raw: serializeDoc(stamped, body) };
+    const raw = serializeDoc(stamped, body);
+    // Atomic: an interrupted write leaves the old or the new complete file,
+    // never a half-written document.
+    await writeFileAtomic(abs, raw);
+    return {
+      path: canonical,
+      frontmatter: stamped,
+      body,
+      raw,
+      revision: contentHash(raw),
+    };
   }
 
   /**
@@ -167,23 +184,14 @@ export class Bundle {
   /**
    * Targeted update: merge frontmatter keys (null deletes a key) and/or
    * replace the content under one heading (any level) "# Section".
+   *
+   * NOTE: the KB write path applies its own guards (section existence,
+   * content loss, revisions) before computing the same plan — this method is
+   * the direct, guard-free Bundle-level mechanic.
    */
-  async patchConcept(
-    bundlePath: string,
-    changes: {
-      frontmatter?: Record<string, unknown>;
-      replaceSection?: { heading: string; content: string };
-      replaceBody?: string;
-    }
-  ): Promise<Concept> {
+  async patchConcept(bundlePath: string, changes: ConceptPatch): Promise<Concept> {
     const existing = await this.readConcept(bundlePath);
-    const fm: ConceptFrontmatter = { ...existing.frontmatter };
-    if (changes.frontmatter) {
-      for (const [k, v] of Object.entries(changes.frontmatter)) {
-        if (v === null) delete fm[k];
-        else fm[k] = v;
-      }
-    }
+    const fm = mergeFrontmatter(existing.frontmatter, changes.frontmatter);
     let body = changes.replaceBody ?? existing.body;
     if (changes.replaceSection) {
       body = replaceSection(body, changes.replaceSection.heading, changes.replaceSection.content);
@@ -289,26 +297,61 @@ export class Bundle {
   }
 }
 
-/** Replace the content under a heading of any level; append a top-level
- * section if absent; throw on ambiguous (multiple) matches. */
-export function replaceSection(body: string, heading: string, content: string): string {
+/** A targeted-update plan: frontmatter merge, section replace, and/or whole-body replace. */
+export interface ConceptPatch {
+  frontmatter?: Record<string, unknown>;
+  replaceSection?: { heading: string; content: string };
+  replaceBody?: string;
+}
+
+/** Merge frontmatter patch keys into an existing frontmatter (null deletes a key). */
+export function mergeFrontmatter(
+  existing: ConceptFrontmatter,
+  changes?: Record<string, unknown>
+): ConceptFrontmatter {
+  const fm: ConceptFrontmatter = { ...existing };
+  if (changes) {
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === null) delete fm[k];
+      else fm[k] = v;
+    }
+  }
+  return fm;
+}
+
+/**
+ * Line indices of the headings in `body` whose title equals `heading`
+ * (leading hashes and ATX closing sequences ignored; fenced code blocks are
+ * not headings). Empty = no match; more than one = ambiguous.
+ */
+export function findHeadingMatches(body: string, heading: string): number[] {
   const normalized = heading.replace(/^#+\s*/, "");
   const lines = body.split("\n");
-  // A "# comment" inside a fenced code block is code, not a heading.
-  const fenced = fencedLines(lines);
-  const isHeading = (i: number) => !fenced[i] && /^#{1,6}\s+/.test(lines[i]);
-  const level = (line: string) => line.match(/^#+/)![0].length;
-  // Title without the leading hashes; an optional ATX closing sequence is
-  // stripped only when preceded by whitespace (CommonMark §4.2 — "Goals##"
-  // is the literal title "Goals##").
-  const headingTitle = (line: string) =>
-    line.replace(/^#{1,6}\s+/, "").trim().replace(/\s+#+$/, "");
+  const { fenced } = scanFences(body);
   const matches: number[] = [];
   for (let i = 0; i < lines.length; i++) {
-    if (isHeading(i) && headingTitle(lines[i]) === normalized) {
+    if (!fenced[i] && /^#{1,6}\s+/.test(lines[i]) && headingTitle(lines[i]) === normalized) {
       matches.push(i);
     }
   }
+  return matches;
+}
+
+/** Heading title without leading hashes; optional ATX closing sequence (CommonMark §4.2). */
+function headingTitle(line: string): string {
+  return line.replace(/^#{1,6}\s+/, "").trim().replace(/\s+#+$/, "");
+}
+
+/** Replace the content under a heading of any level; append a top-level
+ * section if absent; throw on ambiguous (multiple) matches. */
+export function replaceSection(body: string, heading: string, content: string): string {
+  const matches = findHeadingMatches(body, heading);
+  const normalized = heading.replace(/^#+\s*/, "");
+  const lines = body.split("\n");
+  // A "# comment" inside a fenced code block is code, not a heading.
+  const { fenced } = scanFences(body);
+  const isHeading = (i: number) => !fenced[i] && /^#{1,6}\s+/.test(lines[i]);
+  const level = (line: string) => line.match(/^#+/)![0].length;
   if (matches.length > 1) {
     throw new Error(
       `replace_section: section "${normalized}" found ${matches.length} times — resolve duplicates via replace_body first.`
@@ -338,21 +381,4 @@ export function replaceSection(body: string, heading: string, content: string): 
   const before = lines.slice(0, start + 1).join("\n");
   const after = lines.slice(end).join("\n");
   return `${before}\n\n${content.trim()}\n${after ? "\n" + after : ""}`;
-}
-
-/** Marks the lines that sit inside a fenced code block, the fence lines included. */
-function fencedLines(lines: string[]): boolean[] {
-  let open: { char: string; length: number } | null = null;
-  return lines.map((line) => {
-    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (!open) {
-      if (!fence) return false;
-      open = { char: fence[1][0], length: fence[1].length };
-      return true;
-    }
-    const closes =
-      fence !== null && fence[1][0] === open.char && fence[1].length >= open.length && fence[2].trim() === "";
-    if (closes) open = null;
-    return true;
-  });
 }

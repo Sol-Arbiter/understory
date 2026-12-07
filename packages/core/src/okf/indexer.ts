@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { parseDoc } from "./frontmatter.js";
+import { writeFileAtomic } from "../util/atomic-write.js";
 import { RESERVED_FILENAMES } from "./types.js";
 import type { Bundle } from "./bundle.js";
 
@@ -50,7 +51,7 @@ export async function regenerateIndex(bundle: Bundle, dir = "/"): Promise<string
   }
 
   const content = sections.join("\n");
-  await fs.writeFile(path.join(absDir, "index.md"), content, "utf-8");
+  await writeFileAtomic(path.join(absDir, "index.md"), content);
   return content;
 }
 

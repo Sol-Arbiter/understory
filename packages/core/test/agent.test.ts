@@ -119,6 +119,7 @@ describe("runMutation", () => {
       ok: false,
       status: "failed",
       error: "Mutation returned an empty response without changing any files.",
+      runId: expect.any(String),
     });
     expect(generateText).toHaveBeenCalledWith(
       expect.objectContaining({ abortSignal: expect.any(AbortSignal) })

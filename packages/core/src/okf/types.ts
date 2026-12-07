@@ -16,6 +16,12 @@ export interface Concept {
   frontmatter: ConceptFrontmatter;
   body: string;
   raw: string;
+  /**
+   * Content revision: sha256 of `raw`. Mutations of an existing concept are
+   * checked against the revision the caller read, so a stale write (another
+   * agent changed the file in between) is rejected instead of clobbering.
+   */
+  revision: string;
 }
 
 export interface TreeNode {

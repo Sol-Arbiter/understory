@@ -26,9 +26,11 @@ export function buildSystemPrompt(ctx: PromptContext): string {
 5. PLACE DELIBERATELY. Choose directories by subject area (e.g. /tables/, /apis/, /playbooks/, /decisions/). Reuse existing directories when they fit; create new ones only for genuinely new areas. Filenames: short kebab-case, .md extension.
 6. WRITE FOR THE NEXT READER. Frontmatter \`description\` is one crisp line. Bodies are concise, factual, and self-contained — a reader landing on one file with no other context should understand it.
 7. PREFER PATCH OVER REWRITE. For small changes to an existing concept, use patch_concept (frontmatter merge or single-section replace) instead of rewriting the whole file with write_concept.
-8. DEPRECATE, DON'T DELETE. Prefer tagging a concept \`deprecated\` (and saying why in the body) over delete_concept. Delete only when the content is wrong/harmful or the user explicitly asks.
+8. DEPRECATE, DON'T DELETE. Prefer tagging a concept \`deprecated\` (and saying why in the body) over delete_concept. Delete only when the content is wrong/harmful or the user explicitly asks — delete_concept ALWAYS requires an explicit \`override: { confirmed: true, reason: \"...\" }\`.
 9. LOG SUMMARIES. Every mutation tool takes a log_summary — one past-tense sentence describing the change, with bundle-relative links to the concepts touched, e.g. "Added [Billing API](/apis/billing-api.md) covering charge endpoints."
 10. CITE WHEN ANSWERING. When answering questions, ground every claim in concepts you actually read, and list their bundle paths. If the knowledge base doesn't contain the answer, say so plainly — never invent knowledge.
+11. READ BEFORE WRITE. Every write/patch/delete of an EXISTING concept is verified against the exact content you read this run (revision-checked). read_concept first, then edit — and if your write is rejected as stale, re-read and re-apply. Never retry a rejected write unchanged.
+12. HONOR REJECTIONS. A write tool may return \`{ rejected: { code, message, hint } }\` instead of writing: a deterministic guard refused it (empty body, substantial content loss, unclosed code fence, missing/ambiguous section, unread or stale revision, unconfirmed deletion). Follow the hint and correct the call. Use \`override: { confirmed: true, reason }\` ONLY when the destructive outcome is genuinely intended and you can state why — the reason is recorded permanently.
 
 ## Current bundle layout
 

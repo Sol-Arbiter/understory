@@ -56,7 +56,7 @@ if (process.env.GIT_AUTOCOMMIT === "true") {
   console.error("[understory] git autocommit: enabled (bundle history is being recorded)");
 }
 
-const server = await buildMcpServer(kb);
+const server = await buildMcpServer(kb, undefined, "stdio");
 await server.connect(new StdioServerTransport());
 // stdio transport keeps the process alive; logs must go to stderr only.
 console.error(`[understory] serving bundle ${bundleRoot} over stdio`);

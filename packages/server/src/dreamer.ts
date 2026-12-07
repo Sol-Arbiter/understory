@@ -34,7 +34,7 @@ export function startDreamer(targets: () => Promise<DreamTarget[]>): void {
       for (const { kb, label } of await targets()) {
         const tag = label ? ` [${label}]` : "";
         try {
-          const report = await runDream(kb);
+          const report = await runDream(kb, { actor: "dream" });
           if (report.ran) {
             console.log(
               `[understory] dream complete${tag}: ${report.filesChanged?.length ?? 0} file(s) changed — ${truncate(report.summary ?? "", 200)}`
